@@ -5,12 +5,30 @@ import logging
 import re
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from backend.app.config import get_settings
 
 logger = logging.getLogger("skillproof.llm")
+
+API_KEY_REQUIRED_MSG = (
+    "API Mode requires an OpenAI-compatible API key (enter one in the UI or set OPENAI_API_KEY in .env)."
+)
+
+
+def validate_base_url(url: str) -> str:
+    """Allow only https:// endpoints or http://localhost / http://127.0.0.1."""
+    cleaned = url.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme == "https" and parsed.netloc:
+        return cleaned
+    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+        return cleaned
+    raise ValueError(
+        "Invalid API Base URL. Must use https:// (or http://localhost / http://127.0.0.1)."
+    )
 
 PROMPT_INJECTION_PATTERNS = (
     "ignore previous instructions",
@@ -67,28 +85,67 @@ def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
 
 
 class LLMClient:
-    """Provider-agnostic JSON-mode LLM client with retry/repair, latency logging, and mock fallback."""
+    """Provider-agnostic JSON-mode LLM client with retry/repair, BYOK headers, latency logging, and mock fallback."""
 
-    def __init__(self, mode_override: str | None = None) -> None:
+    def __init__(
+        self,
+        mode_override: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        local_model: str | None = None,
+        local_source: str | None = None,
+    ) -> None:
         self.settings = get_settings()
         self.last_latency_ms: float | None = None
         self.last_used_fallback: bool = False
         self.last_error: str | None = None
-        if self.settings.llm_provider == "mock":
+
+        resolved_key = (api_key or "").strip() or self.settings.openai_api_key.strip()
+        resolved_base = (base_url or "").strip() or self.settings.openai_base_url.strip()
+        resolved_model = (model or "").strip() or self.settings.openai_model.strip()
+        resolved_local = (local_model or "").strip() or self.settings.ollama_model.strip()
+        resolved_source = (local_source or "").strip().lower()
+
+        self.api_key = resolved_key
+        self.base_url = resolved_base
+
+        if self.settings.llm_provider == "mock" and mode_override != "api":
             self.provider = "mock"
             self.model_name = "mock-deterministic-v1"
-        elif mode_override == "local_ollama":
-            self.provider = "ollama"
-            self.model_name = self.settings.ollama_model
-        elif mode_override == "api" and self.settings.openai_api_key:
+        elif mode_override == "api":
+            if not resolved_key:
+                raise ValueError(API_KEY_REQUIRED_MSG)
+            self.base_url = validate_base_url(resolved_base)
             self.provider = "api"
-            self.model_name = self.settings.openai_model
+            self.model_name = resolved_model or "gpt-4o-mini"
+        elif mode_override == "local_ollama":
+            if self.settings.llm_provider == "mock":
+                self.provider = "mock"
+                self.model_name = "mock-deterministic-v1"
+            elif resolved_source in ("lm_studio", "jan", "llama_cpp", "local_openai"):
+                # Local OpenAI-compatible runtime (LM Studio / Jan / llama.cpp / vLLM / LocalAI)
+                if not base_url or not base_url.strip():
+                    raise ValueError(f"Base URL required for local runtime '{resolved_source}'.")
+                self.base_url = validate_base_url(base_url)
+                self.api_key = (api_key or "").strip() or "local"
+                self.provider = "api"
+                self.model_name = resolved_local
+            else:
+                self.provider = "ollama"
+                self.model_name = resolved_local
+        elif self.settings.llm_provider == "mock":
+            self.provider = "mock"
+            self.model_name = "mock-deterministic-v1"
         elif self.settings.llm_provider == "ollama":
             self.provider = "ollama"
-            self.model_name = self.settings.ollama_model
+            self.model_name = resolved_local
         else:
+            if not resolved_key:
+                raise ValueError(API_KEY_REQUIRED_MSG)
+            self.base_url = validate_base_url(resolved_base)
             self.provider = "api"
-            self.model_name = self.settings.openai_model
+            self.model_name = resolved_model or "gpt-4o-mini"
 
     def check_ollama_reachable(self) -> bool:
         """Check if local Ollama server is listening without blocking long."""
@@ -108,12 +165,13 @@ class LLMClient:
             "format": "json",
             "options": {"temperature": 0.1},
         }
-        if disable_think:
+        # Only send think=false for Qwen3 models (other local models like llama3/gemma omit it)
+        use_think_flag = disable_think and "qwen3" in self.model_name.lower()
+        if use_think_flag:
             payload["think"] = False
         with httpx.Client(timeout=90.0) as client:
             resp = client.post(url, json=payload)
-            if resp.status_code == 400 and disable_think:
-                # Fallback cleanly if installed Ollama version rejects "think"
+            if resp.status_code == 400 and use_think_flag:
                 payload.pop("think", None)
                 resp = client.post(url, json=payload)
             resp.raise_for_status()
@@ -121,10 +179,10 @@ class LLMClient:
             return str(data.get("message", {}).get("content", ""))
 
     def _call_openai_compat(self, messages: list[dict[str, str]]) -> str:
-        url = f"{self.settings.openai_base_url.rstrip('/')}/chat/completions"
+        url = f"{self.base_url.rstrip('/')}/chat/completions"
         headers = {
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.settings.openai_api_key}",
+            "Authorization": f"Bearer {self.api_key}",
         }
         payload = {
             "model": self.model_name,

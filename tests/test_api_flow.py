@@ -106,6 +106,23 @@ def test_end_to_end_session_and_report(tmp_path: Path, monkeypatch) -> None:
         assert exp.status_code == 200
         assert "skillproof-report-" in exp.headers.get("content-disposition", "")
 
+        # 8. List recent sessions & benchmarks endpoint
+        sess_list = client.get("/api/sessions")
+        assert sess_list.status_code == 200
+        assert any(item["id"] == session_id for item in sess_list.json())
+
+        bench = client.get("/api/eval/benchmarks")
+        assert bench.status_code == 200
+        bdata = bench.json()
+        assert bdata["bug_audit_candidates"] >= 1
+        assert any(v["variant"] == "prompted_v2" for v in bdata["variants"])
+
+        # 9. Delete session cascades cleanly
+        deleted = client.delete(f"/api/sessions/{session_id}")
+        assert deleted.status_code == 200
+        assert deleted.json()["status"] == "deleted"
+        assert client.get(f"/api/sessions/{session_id}").status_code == 404
+
     # Reset cache after test
     os.environ.pop("SKILLPROOF_DB_PATH", None)
     config.get_settings.cache_clear()

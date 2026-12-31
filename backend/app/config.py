@@ -22,6 +22,7 @@ class Settings(BaseSettings):
 
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3:4b"
+    local_models_dir: str = ""
 
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""

@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowRight, Bug, Code2, Loader2, Send } from "lucide-react";
+import { ArrowRight, Bug, Code2, KeyRound, Loader2, Send } from "lucide-react";
 import {
   api,
+  clearByokConfig,
+  getByokConfig,
+  saveByokConfig,
   type AnswerEvaluationResponse,
   type QuestionPublic,
   type SessionResponse,
@@ -34,6 +37,9 @@ export default function SessionPage() {
   const [selectedLines, setSelectedLines] = useState<number[]>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [evaluation, setEvaluation] = useState<AnswerEvaluationResponse | null>(null);
+  const [serverHasApiKey, setServerHasApiKey] = useState(false);
+  const [hasTabKey, setHasTabKey] = useState(false);
+  const [reenterKey, setReenterKey] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,12 +48,15 @@ export default function SessionPage() {
     setLoading(true);
     setError(null);
     try {
-      const [sess, nextQ] = await Promise.all([
+      const [sess, nextQ, health] = await Promise.all([
         api.getSession(sessionId),
         api.getNextQuestion(sessionId),
+        api.health().catch(() => null),
       ]);
       setSession(sess);
       setQuestion(nextQ);
+      setServerHasApiKey(Boolean(health?.api_key_configured ?? health?.api_configured));
+      setHasTabKey(Boolean(getByokConfig().apiKey.trim()));
       setEvaluation(null);
       setAnswerText("");
       setSelectedLines([]);
@@ -81,15 +90,24 @@ export default function SessionPage() {
       setError("Please enter your explanation before submitting.");
       return;
     }
+    const isApiSession = session?.mode === "api";
+    if (isApiSession && !hasTabKey && !serverHasApiKey) {
+      setError("Re-enter your OpenAI-compatible API key above to continue this API Mode session.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
-      const evalResp = await api.submitAnswer(sessionId, {
-        question_id: question.id,
-        answer_text: answerText.trim(),
-        selected_lines: selectedLines,
-        elapsed_sec: elapsedSec,
-      });
+      const evalResp = await api.submitAnswer(
+        sessionId,
+        {
+          question_id: question.id,
+          answer_text: answerText.trim(),
+          selected_lines: selectedLines,
+          elapsed_sec: elapsedSec,
+        },
+        isApiSession
+      );
       setEvaluation(evalResp);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit answer.");
@@ -168,7 +186,11 @@ export default function SessionPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <PrivacyBanner mode={session.mode} compact />
+          <PrivacyBanner
+            mode={session.mode}
+            modelName={session.model_name}
+            compact
+          />
           <Timer
             questionKey={question.id}
             limitSec={question.time_limit_sec}
@@ -177,6 +199,55 @@ export default function SessionPage() {
           />
         </div>
       </header>
+
+      {session.mode === "api" && !hasTabKey && !serverHasApiKey && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+          <div className="flex items-center gap-2">
+            <KeyRound className="h-4 w-4 shrink-0 text-[#D97706]" />
+            <span>
+              This API Mode session needs your OpenAI-compatible API key in this browser tab to continue grading.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="password"
+              value={reenterKey}
+              onChange={(e) => setReenterKey(e.target.value)}
+              placeholder="sk-..."
+              autoComplete="off"
+              className="rounded-md border border-amber-300 bg-white px-3 py-1.5 font-mono text-xs text-[#09090B] focus:border-[#D97706] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!reenterKey.trim()) return;
+                saveByokConfig({ apiKey: reenterKey.trim(), model: session.model_name });
+                setHasTabKey(true);
+                setReenterKey("");
+                setError(null);
+              }}
+              className="rounded-md bg-[#09090B] px-3 py-1.5 font-mono text-xs font-medium text-white hover:bg-zinc-800"
+            >
+              Use Key
+            </button>
+          </div>
+        </div>
+      )}
+
+      {session.mode === "api" && hasTabKey && (
+        <div className="mb-4 flex items-center justify-end text-[11px] text-[#64748B]">
+          <button
+            type="button"
+            onClick={() => {
+              clearByokConfig();
+              setHasTabKey(false);
+            }}
+            className="font-mono underline hover:text-[#09090B]"
+          >
+            Clear tab API key
+          </button>
+        </div>
+      )}
 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <ProgressStepper activeStep={activeStep} />

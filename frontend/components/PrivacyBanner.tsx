@@ -6,10 +6,16 @@ import type { SessionMode } from "@/lib/api";
 interface PrivacyBannerProps {
   mode: SessionMode;
   provider?: string;
+  modelName?: string;
   compact?: boolean;
 }
 
-export function PrivacyBanner({ mode, provider, compact = false }: PrivacyBannerProps) {
+export function PrivacyBanner({
+  mode,
+  provider,
+  modelName,
+  compact = false,
+}: PrivacyBannerProps) {
   const isLocal = mode === "local_ollama";
   const isMock = provider === "mock";
 
@@ -28,13 +34,18 @@ export function PrivacyBanner({ mode, provider, compact = false }: PrivacyBanner
       )}
       <span className="font-medium">
         {isLocal ? "Local Mode (Ollama)" : "API Mode (Disclosed)"}
+        {modelName ? (
+          <span className="ml-1 font-mono font-normal opacity-80">
+            · {modelName}
+          </span>
+        ) : null}
       </span>
       <span className="text-current/80">
         {isLocal
           ? isMock
             ? "— running offline deterministic mock evaluator."
             : "— code stays on your device."
-          : "— selected code snippets are sent to the configured OpenAI-compatible API."}
+          : "— selected code snippets are sent externally."}
       </span>
     </div>
   );

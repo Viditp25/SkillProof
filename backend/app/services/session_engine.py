@@ -18,6 +18,7 @@ from backend.app.schemas import (
 from backend.app.services.bug_mutator import MutationResult, generate_planted_bug
 from backend.app.services.citation_check import validate_citations
 from backend.app.services.llm_client import LLMClient, mock_grade_answer
+from backend.app.services.model_scanner import scan_all_local_models
 from backend.app.services.prompts import (
     build_followup_prompt,
     build_grade_prompt,
@@ -151,6 +152,11 @@ def create_session(
     repo_id: str,
     claimed_skills: list[str],
     mode: SessionMode,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    model_override: str | None = None,
+    local_model: str | None = None,
+    local_source: str | None = None,
 ) -> SessionResponse:
     """Create a session, map skills to AST, and generate up to 3 questions per found/partial skill."""
     repo_row = conn.execute("SELECT * FROM repos WHERE id = ?", (repo_id,)).fetchone()
@@ -159,7 +165,26 @@ def create_session(
 
     all_symbols = _load_symbol_records(conn, repo_id)
     mapped_skills = map_skills_to_ast(claimed_skills, all_symbols)
-    llm = LLMClient(mode_override=mode)
+    resolved_local = local_model
+    resolved_source = local_source
+    resolved_base = base_url
+    if mode == "local_ollama" and not resolved_local and get_settings().llm_provider != "mock":
+        scan = scan_all_local_models()
+        ready = [m for m in scan.models if m.status == "ready"]
+        if ready:
+            resolved_local = ready[0].name
+            resolved_source = resolved_source or ready[0].source
+            resolved_base = resolved_base or ready[0].base_url
+        else:
+            resolved_local = get_settings().ollama_model
+    llm = LLMClient(
+        mode_override=mode,
+        api_key=api_key,
+        base_url=resolved_base,
+        model=model_override,
+        local_model=resolved_local,
+        local_source=resolved_source,
+    )
     settings = get_settings()
 
     session_id = uuid.uuid4().hex[:12]
@@ -474,6 +499,11 @@ def submit_answer(
     answer_text: str,
     selected_lines: list[int],
     elapsed_sec: float,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    model_override: str | None = None,
+    local_model: str | None = None,
+    local_source: str | None = None,
 ) -> AnswerEvaluationResponse:
     """Evaluate a candidate answer with deterministic bug check + AST citation validation."""
     s_row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -515,7 +545,14 @@ def submit_answer(
         location_score = 1 if (selected_set & set(planted_lines)) else 0
 
     # Grade explanation via LLM adapter (with deterministic mock fallback)
-    llm = LLMClient(mode_override=s_row["mode"])
+    llm = LLMClient(
+        mode_override=s_row["mode"],
+        api_key=api_key,
+        base_url=base_url,
+        model=model_override or s_row["model_name"],
+        local_model=local_model or s_row["model_name"],
+        local_source=local_source,
+    )
     fallback = mock_grade_answer(
         category=category,
         answer_text=answer_text,
