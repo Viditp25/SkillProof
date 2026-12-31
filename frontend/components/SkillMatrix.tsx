@@ -47,7 +47,7 @@ export function SkillMatrix({ skills }: SkillMatrixProps) {
               </td>
               <td className="px-4 py-3.5">
                 <span
-                  className={`inline-flex rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${evidencePillClass(
+                  className={`inline-flex whitespace-nowrap rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${evidencePillClass(
                     skill.repo_evidence
                   )}`}
                 >
@@ -56,7 +56,7 @@ export function SkillMatrix({ skills }: SkillMatrixProps) {
               </td>
               <td className="px-4 py-3.5">
                 <span
-                  className={`inline-flex rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${understandingPillClass(
+                  className={`inline-flex whitespace-nowrap rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${understandingPillClass(
                     skill.understanding
                   )}`}
                 >

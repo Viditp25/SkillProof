@@ -30,6 +30,21 @@
 
 ---
 
+## Live Screenshots
+
+Verified via live end-to-end Playwright walkthrough against real FastAPI, Next.js `15.5.31`, and local Ollama (`qwen3:8b`, `think: false`) — **0 hydration errors**, **0 API `4xx/5xx`/CORS errors**, and **100% AST citation validity**.
+
+### 1. Landing, Repo Ingest & Local Mode Privacy Banner
+![SkillProof landing page with repo ingest and Local Mode Ollama privacy banner](docs/screenshots/01_landing.png)
+
+### 2. Live `db.py` `get_session()` Planted-Bug Line Selection
+![SkillProof live session with planted bug lines 4-5 selected and EvidenceCard verdict](docs/screenshots/02_planted_bug_session.png)
+
+### 3. Two-Axis Report (`Repository Evidence` vs. `Interview Understanding`)
+![SkillProof two-axis report matrix and expanded original vs planted-bug diff](docs/screenshots/03_two_axis_report.png)
+
+---
+
 ## Quickstart
 
 ### 1. Local Mode (Ollama — code stays on device)

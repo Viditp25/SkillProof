@@ -18,16 +18,16 @@ export function Timer({ questionKey, limitSec, paused, onTickElapsed }: TimerPro
   }, [questionKey]);
 
   useEffect(() => {
+    onTickElapsed?.(elapsed);
+  }, [elapsed, onTickElapsed]);
+
+  useEffect(() => {
     if (paused) return;
     const handle = window.setInterval(() => {
-      setElapsed((prev) => {
-        const next = prev + 1;
-        onTickElapsed?.(next);
-        return next;
-      });
+      setElapsed((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(handle);
-  }, [paused, onTickElapsed, questionKey]);
+  }, [paused, questionKey]);
 
   const remaining = Math.max(0, limitSec - elapsed);
   const mins = Math.floor(remaining / 60);

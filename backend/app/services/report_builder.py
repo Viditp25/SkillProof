@@ -59,7 +59,7 @@ def _build_skill_narrative(
             f"No matching AST evidence for {skill_name} in core Python files",
             "Ask candidate to share a repo containing this skill or cover live",
         )
-    if not items:
+    if understanding == "NOT ASSESSED" or not any(i.answer_text is not None for i in items):
         return (
             f"Evidence located ({repo_evidence}) but no answers recorded yet",
             "Complete the defense questions for this skill",
