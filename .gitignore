@@ -1,0 +1,40 @@
+# Environment & secrets
+.env
+*.env
+!.env.example
+
+# SQLite databases & local runtime data
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+
+# ML outputs & model checkpoints
+*.safetensors
+*.gguf
+*.bin
+ml/outputs/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
