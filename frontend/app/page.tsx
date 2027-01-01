@@ -97,6 +97,7 @@ export default function HomePage() {
   ]);
   const [customSkill, setCustomSkill] = useState("");
   const [mode, setMode] = useState<SessionMode>("local_ollama");
+  const [isHostedHttps, setIsHostedHttps] = useState(false);
   const [localDiscovery, setLocalDiscovery] = useState<LocalModelsResponse | null>(null);
   const [selectedLocalId, setSelectedLocalId] = useState<string>("");
   const [customLocalUrl, setCustomLocalUrl] = useState<string>("");
@@ -161,6 +162,13 @@ export default function HomePage() {
   }
 
   useEffect(() => {
+    const host = window.location.hostname;
+    const hosted =
+      window.location.protocol === "https:" &&
+      host !== "localhost" &&
+      host !== "127.0.0.1";
+    setIsHostedHttps(hosted);
+
     const saved = getByokConfig();
     if (saved.apiKey) setApiKey(saved.apiKey);
     if (saved.baseUrl) setApiBaseUrl(saved.baseUrl);
@@ -567,6 +575,13 @@ export default function HomePage() {
 
             {mode === "local_ollama" && !isMockProvider && (
               <div className="mt-4 space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-4">
+                {isHostedHttps && (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    Hosted HTTPS demo detected: local device scanning works when running SkillProof locally (
+                    <code className="font-mono">http://localhost:3000</code>). Switch to{" "}
+                    <strong>API Mode (BYOK)</strong> to run assessments right here in your browser.
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-900">
