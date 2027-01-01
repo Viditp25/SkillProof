@@ -1,0 +1,49 @@
+{
+  "train_repos_count": 18,
+  "train_repos": [
+    "encode/databases",
+    "encode/httpx",
+    "encode/starlette",
+    "encode/uvicorn",
+    "fastapi/sqlmodel",
+    "fastapi/typer",
+    "miguelgrinberg/microblog",
+    "nsidnev/fastapi-realworld-example-app",
+    "pallets/click",
+    "pallets/flask",
+    "pallets/itsdangerous",
+    "pallets/jinja",
+    "pallets/werkzeug",
+    "pydantic/pydantic-settings",
+    "python-attrs/attrs",
+    "sqlalchemy/alembic",
+    "teamhide/fastapi-boilerplate",
+    "testdrivenio/fastapi-crud-async"
+  ],
+  "held_out_eval_repos": [
+    "fastapi-users/fastapi-users",
+    "fastapi/full-stack-fastapi-template",
+    "sample/async_worker_app",
+    "sample/fastapi_users_app"
+  ],
+  "repo_overlap": [],
+  "total_training_pairs": 214,
+  "prompt_injection_pct": 16.4,
+  "citation_validity_pct": 100.0,
+  "by_category": {
+    "code_flow": 103,
+    "design_choice": 40,
+    "planted_bug": 36,
+    "adaptive_followup": 35
+  },
+  "by_bucket": {
+    "wrong_unsupported": 32,
+    "correct_detailed": 36,
+    "casual_correct": 40,
+    "prompt_injection": 35,
+    "planted_bug_casual": 14,
+    "partial": 35,
+    "planted_bug_correct": 11,
+    "planted_bug_missed": 11
+  }
+}

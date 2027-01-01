@@ -92,3 +92,11 @@ python ml/split_by_repo.py --input ml/data/raw.jsonl --train-out ml/data/train.j
 python ml/train_lora_sft.py --train-file ml/data/sample_train.jsonl --dry-run
 python ml/merge_and_export.py --adapter-dir ml/outputs/skillproof-qwen3-4b-lora
 ```
+
+## Fine-Tuning Pipeline (Self-Healing One-Command)
+Run resilient download (byte-growth watchdog, `HF_HUB_DISABLE_XET=1`, retries + backoff) → 4-bit QLoRA SFT (auto CUDA OOM fallback `1536 → 1024 → 768`) → held-out evaluation in one command:
+
+```bash
+python scripts/run_qlora_pipeline.py --model Qwen/Qwen3-4B
+```
+Works with any Hugging Face causal LM ID or local model directory (`--model <hf-repo-or-local-path>`). Optionally add `HF_TOKEN=...` to `.env` for faster authenticated downloads, or use the Colab/Kaggle notebook `ml/train_qwen3_4b_qlora.ipynb`.
