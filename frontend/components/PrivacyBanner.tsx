@@ -33,7 +33,7 @@ export function PrivacyBanner({
         <Cloud className="h-3.5 w-3.5 shrink-0 text-amber-600" />
       )}
       <span className="font-medium">
-        {isLocal ? "Local Mode (Ollama)" : "API Mode (Disclosed)"}
+        {isLocal ? "Local Model" : "API Key"}
         {modelName ? (
           <span className="ml-1 font-mono font-normal opacity-80">
             · {modelName}
@@ -44,8 +44,8 @@ export function PrivacyBanner({
         {isLocal
           ? isMock
             ? "— running offline deterministic mock evaluator."
-            : "— code stays on your device."
-          : "— selected code snippets are sent externally."}
+            : "— code stays private on your device."
+          : "— selected snippets are sent externally."}
       </span>
     </div>
   );

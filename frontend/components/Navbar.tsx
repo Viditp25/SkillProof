@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Code2 } from "lucide-react";
 import {
   api,
+  getByokConfig,
   getLocalSelection,
   type HealthResponse,
   type LocalSelection,
@@ -17,14 +18,6 @@ const NAV_LINKS = [
   { href: "/bugs", label: "Bug Inspector" },
   { href: "/benchmarks", label: "Benchmarks" },
 ] as const;
-
-const SOURCE_LABELS: Record<string, string> = {
-  ollama: "Ollama",
-  lm_studio: "LM Studio",
-  jan: "Jan",
-  llama_cpp: "llama.cpp",
-  local_openai: "Local Server",
-};
 
 export function Navbar() {
   const pathname = usePathname();
@@ -66,34 +59,45 @@ export function Navbar() {
 
   let dotClass = "bg-zinc-400";
   let pillClass = "border-[#E4E4E7] bg-white text-[#64748B]";
-  let statusText = "Checking...";
+  let statusText = "Local Model";
 
   if (checked) {
+    const byok = getByokConfig();
+    const hasActiveApiKey = Boolean(
+      byok.apiKey.trim() || health?.api_key_configured || health?.api_configured
+    );
+    const activeLocalModel = localSel.model || health?.selected_local_model || "";
+
     if (!health) {
       dotClass = "bg-red-500";
       pillClass = "border-red-200 bg-red-50 text-[#991B1B]";
       statusText = "Offline";
-    } else if (health.provider === "ollama") {
-      const readyCount = health.local_ready_count ?? health.available_local_models?.length ?? 0;
-      const activeName = localSel.model || health.selected_local_model;
-      const runtimeLabel = SOURCE_LABELS[localSel.source] || "Local";
-      if (activeName && (readyCount > 0 || localSel.model)) {
-        dotClass = "bg-[#059669]";
-        pillClass = "border-emerald-200 bg-emerald-50 text-emerald-900";
-        statusText = `${runtimeLabel} · ${activeName}`;
+    } else if (health.provider === "api") {
+      if (hasActiveApiKey && (byok.model.trim() || health.api_model)) {
+        dotClass = "bg-[#D97706]";
+        pillClass = "border-amber-200 bg-amber-50 text-amber-900";
+        statusText = `API Key · ${byok.model.trim() || health.api_model}`;
       } else {
         dotClass = "bg-[#D97706]";
         pillClass = "border-amber-200 bg-amber-50 text-amber-900";
-        statusText = "No Local Model";
+        statusText = "API Key";
       }
-    } else if (health.provider === "api") {
-      dotClass = "bg-[#D97706]";
-      pillClass = "border-amber-200 bg-amber-50 text-amber-900";
-      statusText = `API · ${health.api_model}`;
+    } else if (health.provider === "ollama") {
+      const readyCount =
+        health.local_ready_count ?? health.available_local_models?.length ?? 0;
+      if (activeLocalModel && (readyCount > 0 || localSel.model)) {
+        dotClass = "bg-[#059669]";
+        pillClass = "border-emerald-200 bg-emerald-50 text-emerald-900";
+        statusText = `Local Model · ${activeLocalModel}`;
+      } else {
+        dotClass = "bg-[#D97706]";
+        pillClass = "border-amber-200 bg-amber-50 text-amber-900";
+        statusText = "Local Model";
+      }
     } else {
       dotClass = "bg-[#64748B]";
       pillClass = "border-[#E4E4E7] bg-white text-[#64748B]";
-      statusText = "Offline Mock";
+      statusText = "Local Model";
     }
   }
 

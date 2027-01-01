@@ -34,6 +34,7 @@ import {
   type SampleRepoInfo,
   type SessionMode,
 } from "@/lib/api";
+import { mergeLocalModels, probeBrowserLocalModels } from "@/lib/localProbe";
 import { PrivacyBanner } from "@/components/PrivacyBanner";
 import { ProgressStepper } from "@/components/ProgressStepper";
 
@@ -115,26 +116,46 @@ export default function HomePage() {
 
   async function refreshLocalModels(probeUrl?: string) {
     setScanningModels(true);
+    const t0 = performance.now();
     try {
-      const res = await api.listLocalModels(probeUrl);
-      const safeModels = Array.isArray(res?.models) ? res.models : [];
+      const [backendRes, browserRes] = await Promise.all([
+        api.listLocalModels(probeUrl).catch(() => null),
+        probeBrowserLocalModels(probeUrl),
+      ]);
+
+      const backendModels = Array.isArray(backendRes?.models)
+        ? backendRes.models
+        : [];
+      const { models: mergedModels, recommendedId } = mergeLocalModels(
+        backendModels,
+        browserRes.models
+      );
+      const ready = mergedModels.filter((m) => m.status === "ready");
+      const recObj = ready.find((m) => m.id === recommendedId) || ready[0] || null;
+
+      const scannedSources = Array.isArray(backendRes?.scanned_sources)
+        ? backendRes.scanned_sources
+        : Array.from({ length: browserRes.probedSources }, (_, i) => `browser_${i}`);
+
       const safeRes: LocalModelsResponse = {
-        ollama_reachable: Boolean(res?.ollama_reachable),
-        local_ready_count: Number(res?.local_ready_count ?? safeModels.filter((m) => m.status === "ready").length),
-        recommended_id: res?.recommended_id ?? null,
-        recommended_model: res?.recommended_model ?? null,
-        scanned_sources: Array.isArray(res?.scanned_sources) ? res.scanned_sources : [],
-        scan_ms: typeof res?.scan_ms === "number" ? res.scan_ms : 0,
-        models: safeModels,
+        ollama_reachable:
+          Boolean(backendRes?.ollama_reachable) ||
+          browserRes.models.some((m) => m.source === "ollama"),
+        local_ready_count: ready.length,
+        recommended_id: recObj?.id ?? null,
+        recommended_model: recObj?.name ?? null,
+        scanned_sources: scannedSources,
+        scan_ms:
+          typeof backendRes?.scan_ms === "number"
+            ? backendRes.scan_ms
+            : Math.round(performance.now() - t0),
+        models: mergedModels,
       };
       setLocalDiscovery(safeRes);
-      const ready = safeModels.filter((m) => m.status === "ready");
+
       const savedName = getSelectedLocalModel();
       const matched =
-        ready.find((m) => m.name === savedName) ||
-        ready.find((m) => m.id === safeRes.recommended_id) ||
-        ready[0] ||
-        null;
+        ready.find((m) => m.name === savedName) || recObj || null;
       if (matched) {
         setSelectedLocalId(matched.id);
         saveLocalSelection({
@@ -298,8 +319,12 @@ export default function HomePage() {
   }
 
   const v2 = benchmarks?.variants.find((v) => v.variant === "prompted_v2");
-  const activeOllamaModel =
-    selectedLocalObj?.name || localDiscovery?.recommended_model || health?.ollama_model || "auto-detect";
+  const activeBannerModel =
+    mode === "api"
+      ? apiKey.trim() || serverHasApiKey
+        ? apiModel.trim() || undefined
+        : undefined
+      : selectedLocalObj?.name || undefined;
 
   return (
     <main className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-6xl flex-col justify-between px-6 py-10">
@@ -396,7 +421,7 @@ export default function HomePage() {
             <PrivacyBanner
               mode={mode}
               provider={health?.provider}
-              modelName={mode === "api" ? apiModel || "gpt-4o-mini" : activeOllamaModel}
+              modelName={activeBannerModel}
               compact
             />
           </div>
@@ -537,15 +562,16 @@ export default function HomePage() {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold text-[#09090B]">
-                    Local Mode (On-Device)
+                    Local Model
                   </span>
                   <span className="font-mono text-[10px] uppercase text-[#059669]">
-                    {activeOllamaModel} · Private
+                    ON-DEVICE
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[#64748B]">
-                  Auto-detects Ollama, LM Studio, Jan, llama.cpp, vLLM, and
-                  on-disk GGUF/HF caches. Code never leaves your device.
+                  Runs on your device using any detected local model (e.g.,
+                  Ollama, LM Studio, Jan, llama.cpp, or downloaded Hugging Face
+                  / GGUF models). Code stays private.
                 </p>
               </button>
 
@@ -560,26 +586,26 @@ export default function HomePage() {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold text-[#09090B]">
-                    API Mode (Disclosed)
+                    API Key
                   </span>
                   <span className="font-mono text-[10px] uppercase text-[#D97706]">
-                    BYOK · External
+                    BYOK · EXTERNAL
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[#64748B]">
-                  Bring your own OpenAI-compatible key. Selected code snippets
-                  and answers are sent externally.
+                  Bring your own API key for any compatible provider (e.g.,
+                  OpenAI, Groq, OpenRouter, or custom endpoint). Selected
+                  snippets are sent externally.
                 </p>
               </button>
             </div>
 
             {mode === "local_ollama" && !isMockProvider && (
               <div className="mt-4 space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-4">
-                {isHostedHttps && (
+                {isHostedHttps && readyLocalModels.length === 0 && (
                   <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    Hosted HTTPS demo detected: local device scanning works when running SkillProof locally (
-                    <code className="font-mono">http://localhost:3000</code>). Switch to{" "}
-                    <strong>API Mode (BYOK)</strong> to run assessments right here in your browser.
+                    Hosted browsers can&apos;t scan hard-drive folders directly. Enable CORS on your local server, run SkillProof locally for full disk scanning, or switch to{" "}
+                    <strong>API Key</strong>.
                   </div>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -661,13 +687,13 @@ export default function HomePage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span>
                         {localDiscovery.ollama_reachable
-                          ? "Ollama is running with 0 models — pull one or switch to API Mode (BYOK)."
-                          : "No live local inference server detected (Ollama, LM Studio, Jan, llama.cpp). Start one or switch to API Mode (BYOK)."}
+                          ? "Local runtime is running with 0 models installed — pull a model or switch to API Key."
+                          : "No live local inference server detected (Ollama, LM Studio, Jan, llama.cpp). Start one or switch to API Key."}
                       </span>
                       <button
                         type="button"
                         onClick={() => {
-                          navigator.clipboard?.writeText("ollama pull qwen3:4b");
+                          navigator.clipboard?.writeText("ollama serve");
                           setCopiedPull(true);
                           setTimeout(() => setCopiedPull(false), 1800);
                         }}
@@ -681,7 +707,7 @@ export default function HomePage() {
                         ) : (
                           <>
                             <Copy className="h-3 w-3" />
-                            ollama pull qwen3:4b
+                            ollama serve
                           </>
                         )}
                       </button>
