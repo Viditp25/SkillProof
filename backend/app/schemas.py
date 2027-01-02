@@ -106,6 +106,8 @@ class CreateSessionRequest(BaseModel):
     repo_id: str
     claimed_skills: list[str] = Field(..., min_length=1, max_length=3)
     mode: SessionMode = "local_ollama"
+    client_llm_relay: bool = False
+    model_name_override: str | None = None
 
 
 class SessionResponse(BaseModel):
@@ -144,6 +146,21 @@ class QuestionPublic(BaseModel):
     has_followup_parent: bool = False
 
 
+class PrepareAnswerPromptRequest(BaseModel):
+    """Request exact injection-fenced grading prompt for browser-bridged local inference."""
+
+    question_id: str
+    answer_text: str = Field(..., min_length=1, max_length=4000)
+
+
+class PrepareAnswerPromptResponse(BaseModel):
+    """Injection-fenced grading prompt returned to the browser bridge."""
+
+    question_id: str
+    messages: list[dict[str, str]]
+    fallback_payload: dict[str, object]
+
+
 class SubmitAnswerRequest(BaseModel):
     """Candidate answer payload for a question."""
 
@@ -151,6 +168,7 @@ class SubmitAnswerRequest(BaseModel):
     answer_text: str = Field(..., min_length=1, max_length=4000)
     selected_lines: list[int] = Field(default_factory=list)
     elapsed_sec: float = Field(default=0.0, ge=0.0)
+    raw_model_response: str | None = None
 
 
 class AnswerEvaluationResponse(BaseModel):

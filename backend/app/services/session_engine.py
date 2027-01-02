@@ -17,7 +17,11 @@ from backend.app.schemas import (
 )
 from backend.app.services.bug_mutator import MutationResult, generate_planted_bug
 from backend.app.services.citation_check import validate_citations
-from backend.app.services.llm_client import LLMClient, mock_grade_answer
+from backend.app.services.llm_client import (
+    LLMClient,
+    _extract_json_object,
+    mock_grade_answer,
+)
 from backend.app.services.model_scanner import scan_all_local_models
 from backend.app.services.prompts import (
     build_followup_prompt,
@@ -157,6 +161,8 @@ def create_session(
     model_override: str | None = None,
     local_model: str | None = None,
     local_source: str | None = None,
+    client_llm_relay: bool = False,
+    model_name_override: str | None = None,
 ) -> SessionResponse:
     """Create a session, map skills to AST, and generate up to 3 questions per found/partial skill."""
     repo_row = conn.execute("SELECT * FROM repos WHERE id = ?", (repo_id,)).fetchone()
@@ -168,23 +174,29 @@ def create_session(
     resolved_local = local_model
     resolved_source = local_source
     resolved_base = base_url
-    if mode == "local_ollama" and not resolved_local and get_settings().llm_provider != "mock":
-        scan = scan_all_local_models()
-        ready = [m for m in scan.models if m.status == "ready"]
-        if ready:
-            resolved_local = ready[0].name
-            resolved_source = resolved_source or ready[0].source
-            resolved_base = resolved_base or ready[0].base_url
-        else:
-            resolved_local = get_settings().ollama_model
-    llm = LLMClient(
-        mode_override=mode,
-        api_key=api_key,
-        base_url=resolved_base,
-        model=model_override,
-        local_model=resolved_local,
-        local_source=resolved_source,
-    )
+    if client_llm_relay:
+        # Browser-bridged mode: do not call server-side LLM; use AST-grounded templates cleanly
+        llm = LLMClient(mode_override="local_ollama", local_model=model_name_override or resolved_local)
+        llm.provider = "mock"
+        llm.model_name = (model_name_override or resolved_local or "browser-local-model").strip()
+    else:
+        if mode == "local_ollama" and not resolved_local and get_settings().llm_provider != "mock":
+            scan = scan_all_local_models()
+            ready = [m for m in scan.models if m.status == "ready"]
+            if ready:
+                resolved_local = ready[0].name
+                resolved_source = resolved_source or ready[0].source
+                resolved_base = resolved_base or ready[0].base_url
+            else:
+                resolved_local = get_settings().ollama_model
+        llm = LLMClient(
+            mode_override=mode,
+            api_key=api_key,
+            base_url=resolved_base,
+            model=model_override,
+            local_model=resolved_local,
+            local_source=resolved_source,
+        )
     settings = get_settings()
 
     session_id = uuid.uuid4().hex[:12]
@@ -492,6 +504,49 @@ def get_next_question(
     return _row_to_public_question(row, total_q)
 
 
+def prepare_answer_prompt(
+    conn: sqlite3.Connection,
+    session_id: str,
+    question_id: str,
+    answer_text: str,
+) -> tuple[list[dict[str, str]], dict]:
+    """Return the exact injection-fenced grading prompt for browser-bridged local inference."""
+    q_row = conn.execute(
+        "SELECT * FROM questions WHERE id = ? AND session_id = ?",
+        (question_id, session_id),
+    ).fetchone()
+    if q_row is None:
+        raise KeyError(f"Question not found in session: {question_id}")
+
+    bug_meta = (
+        json.loads(q_row["planted_bug_meta_json"])
+        if q_row["planted_bug_meta_json"]
+        else None
+    )
+    defect_desc = str(bug_meta.get("defect_description", "")) if bug_meta else None
+    category = q_row["category"]
+    messages = build_grade_prompt(
+        category=category,
+        skill_name=q_row["skill_name"],
+        question_text=q_row["prompt_text"],
+        file_path=q_row["file_path"],
+        start_line=q_row["start_line"],
+        end_line=q_row["end_line"],
+        displayed_code=q_row["displayed_code"],
+        student_answer=answer_text,
+        defect_description=defect_desc,
+    )
+    fallback = mock_grade_answer(
+        category=category,
+        answer_text=answer_text,
+        file_path=q_row["file_path"],
+        start_line=q_row["start_line"],
+        end_line=q_row["end_line"],
+        defect_description=defect_desc,
+    )
+    return messages, fallback
+
+
 def submit_answer(
     conn: sqlite3.Connection,
     session_id: str,
@@ -504,6 +559,7 @@ def submit_answer(
     model_override: str | None = None,
     local_model: str | None = None,
     local_source: str | None = None,
+    raw_model_response: str | None = None,
 ) -> AnswerEvaluationResponse:
     """Evaluate a candidate answer with deterministic bug check + AST citation validation."""
     s_row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -544,15 +600,7 @@ def submit_answer(
         selected_set = {int(ln) for ln in selected_lines}
         location_score = 1 if (selected_set & set(planted_lines)) else 0
 
-    # Grade explanation via LLM adapter (with deterministic mock fallback)
-    llm = LLMClient(
-        mode_override=s_row["mode"],
-        api_key=api_key,
-        base_url=base_url,
-        model=model_override or s_row["model_name"],
-        local_model=local_model or s_row["model_name"],
-        local_source=local_source,
-    )
+    # Grade explanation via browser-relayed raw completion OR server-side LLM adapter
     fallback = mock_grade_answer(
         category=category,
         answer_text=answer_text,
@@ -561,20 +609,33 @@ def submit_answer(
         end_line=q_row["end_line"],
         defect_description=defect_desc,
     )
-    raw_eval = llm.generate_json(
-        build_grade_prompt(
-            category=category,
-            skill_name=q_row["skill_name"],
-            question_text=q_row["prompt_text"],
-            file_path=q_row["file_path"],
-            start_line=q_row["start_line"],
-            end_line=q_row["end_line"],
-            displayed_code=q_row["displayed_code"],
-            student_answer=answer_text,
-            defect_description=defect_desc,
-        ),
-        fallback,
-    )
+    if raw_model_response is not None:
+        parsed_relay = _extract_json_object(raw_model_response)
+        raw_eval = parsed_relay if parsed_relay is not None else fallback
+        llm = None
+    else:
+        llm = LLMClient(
+            mode_override=s_row["mode"],
+            api_key=api_key,
+            base_url=base_url,
+            model=model_override or s_row["model_name"],
+            local_model=local_model or s_row["model_name"],
+            local_source=local_source,
+        )
+        raw_eval = llm.generate_json(
+            build_grade_prompt(
+                category=category,
+                skill_name=q_row["skill_name"],
+                question_text=q_row["prompt_text"],
+                file_path=q_row["file_path"],
+                start_line=q_row["start_line"],
+                end_line=q_row["end_line"],
+                displayed_code=q_row["displayed_code"],
+                student_answer=answer_text,
+                defect_description=defect_desc,
+            ),
+            fallback,
+        )
 
     try:
         raw_exp = int(raw_eval.get("explanation_score", fallback["explanation_score"]))
@@ -668,18 +729,22 @@ def submit_answer(
             f"Follow-up on `{q_row['file_path']}` (lines {q_row['start_line']}-{q_row['end_line']}): "
             f"{defect_desc or 'What specific runtime edge case or exception path did your previous answer leave out?'}"
         )
-        fu_data = llm.generate_json(
-            build_followup_prompt(
-                skill_name=q_row["skill_name"],
-                file_path=q_row["file_path"],
-                start_line=q_row["start_line"],
-                end_line=q_row["end_line"],
-                code_snippet=q_row["displayed_code"],
-                previous_question=q_row["prompt_text"],
-                previous_answer=answer_text,
-                feedback_text=feedback_text,
-            ),
-            {"question": fb_followup},
+        fu_data = (
+            llm.generate_json(
+                build_followup_prompt(
+                    skill_name=q_row["skill_name"],
+                    file_path=q_row["file_path"],
+                    start_line=q_row["start_line"],
+                    end_line=q_row["end_line"],
+                    code_snippet=q_row["displayed_code"],
+                    previous_question=q_row["prompt_text"],
+                    previous_answer=answer_text,
+                    feedback_text=feedback_text,
+                ),
+                {"question": fb_followup},
+            )
+            if llm is not None
+            else {"question": fb_followup}
         )
         fu_id = uuid.uuid4().hex[:12]
         conn.execute(

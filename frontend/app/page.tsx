@@ -99,6 +99,10 @@ export default function HomePage() {
   const [customSkill, setCustomSkill] = useState("");
   const [mode, setMode] = useState<SessionMode>("local_ollama");
   const [isHostedHttps, setIsHostedHttps] = useState(false);
+  const [siteOrigin, setSiteOrigin] = useState("https://your-site.vercel.app");
+  const [showBridgeHelp, setShowBridgeHelp] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState<string>("");
+  const [browserBridgeIds, setBrowserBridgeIds] = useState<Set<string>>(new Set());
   const [localDiscovery, setLocalDiscovery] = useState<LocalModelsResponse | null>(null);
   const [selectedLocalId, setSelectedLocalId] = useState<string>("");
   const [customLocalUrl, setCustomLocalUrl] = useState<string>("");
@@ -126,6 +130,8 @@ export default function HomePage() {
       const backendModels = Array.isArray(backendRes?.models)
         ? backendRes.models
         : [];
+      const bIds = new Set(browserRes.models.map((m) => `${m.source}::${m.name.toLowerCase()}`));
+      setBrowserBridgeIds(bIds);
       const { models: mergedModels, recommendedId } = mergeLocalModels(
         backendModels,
         browserRes.models
@@ -157,15 +163,27 @@ export default function HomePage() {
       const matched =
         ready.find((m) => m.name === savedName) || recObj || null;
       if (matched) {
+        const useBridge =
+          isHostedHttps ||
+          browserBridgeIds.has(`${matched.source}::${matched.name.toLowerCase()}`) ||
+          browserRes.models.some(
+            (m) => m.source === matched.source && m.name.toLowerCase() === matched.name.toLowerCase()
+          );
         setSelectedLocalId(matched.id);
         saveLocalSelection({
           model: matched.name,
           source: matched.source,
           baseUrl: matched.base_url || "",
+          viaBrowserBridge: useBridge && Boolean(matched.base_url),
         });
       } else {
         setSelectedLocalId("");
-        saveLocalSelection({ model: "", source: "ollama", baseUrl: "" });
+        saveLocalSelection({
+          model: "",
+          source: "ollama",
+          baseUrl: "",
+          viaBrowserBridge: false,
+        });
       }
     } catch {
       setLocalDiscovery({
@@ -189,6 +207,7 @@ export default function HomePage() {
       host !== "localhost" &&
       host !== "127.0.0.1";
     setIsHostedHttps(hosted);
+    setSiteOrigin(window.location.origin);
 
     const saved = getByokConfig();
     if (saved.apiKey) setApiKey(saved.apiKey);
@@ -298,11 +317,22 @@ export default function HomePage() {
         : { sample_id: selectedSample };
       const ingested = await api.ingestRepo(ingestPayload);
 
-      setLoadingStage("Mapping skills → Generating questions (~15–20s)...");
+      const useBrowserBridge =
+        mode === "local_ollama" &&
+        !isMockProvider &&
+        isHostedHttps &&
+        Boolean(selectedLocalObj?.base_url);
+      setLoadingStage(
+        useBrowserBridge
+          ? "Creating AST-grounded questions (Browser Bridge)..."
+          : "Mapping skills → Generating questions (~15–20s)..."
+      );
       const session = await api.createSession({
         repo_id: ingested.repo_id,
         claimed_skills: claimedSkills,
         mode,
+        client_llm_relay: useBrowserBridge,
+        model_name_override: useBrowserBridge ? selectedLocalObj?.name : undefined,
       });
 
       if (session.total_questions === 0) {
@@ -602,10 +632,68 @@ export default function HomePage() {
 
             {mode === "local_ollama" && !isMockProvider && (
               <div className="mt-4 space-y-3 rounded-lg border border-emerald-200 bg-emerald-50/40 p-4">
-                {isHostedHttps && readyLocalModels.length === 0 && (
-                  <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    Hosted browsers can&apos;t scan hard-drive folders directly. Enable CORS on your local server, run SkillProof locally for full disk scanning, or switch to{" "}
-                    <strong>API Key</strong>.
+                {isHostedHttps && (
+                  <div className="space-y-2 rounded-md border border-emerald-200 bg-white px-3 py-2.5 text-xs text-zinc-700">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowBridgeHelp((prev) => !prev)}
+                        className="font-mono text-[11px] font-semibold text-[#059669] hover:underline"
+                      >
+                        {showBridgeHelp
+                          ? "▾ Hide setup command"
+                          : "▸ Enable your computer's local model (1 command)"}
+                      </button>
+                      <span className="font-mono text-[10px] text-[#64748B]">
+                        Browser Bridge
+                      </span>
+                    </div>
+                    {showBridgeHelp && (
+                      <div className="space-y-2 border-t border-[#E4E4E7] pt-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#FAFAFA] px-2.5 py-1.5 font-mono text-[10.5px]">
+                          <span className="text-[#64748B]">Windows PowerShell:</span>
+                          <code className="break-all text-[#09090B]">
+                            $env:OLLAMA_ORIGINS=&quot;{siteOrigin}&quot;; ollama serve
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cmd = `$env:OLLAMA_ORIGINS="${siteOrigin}"; ollama serve`;
+                              navigator.clipboard?.writeText(cmd);
+                              setCopiedCmd("win");
+                              setTimeout(() => setCopiedCmd(""), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-[#E4E4E7] bg-white px-2 py-0.5 text-[10px] hover:bg-zinc-50"
+                          >
+                            {copiedCmd === "win" ? "Copied" : "Copy"}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#FAFAFA] px-2.5 py-1.5 font-mono text-[10.5px]">
+                          <span className="text-[#64748B]">macOS / Linux:</span>
+                          <code className="break-all text-[#09090B]">
+                            OLLAMA_ORIGINS=&quot;{siteOrigin}&quot; ollama serve
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cmd = `OLLAMA_ORIGINS="${siteOrigin}" ollama serve`;
+                              navigator.clipboard?.writeText(cmd);
+                              setCopiedCmd("unix");
+                              setTimeout(() => setCopiedCmd(""), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-[#E4E4E7] bg-white px-2 py-0.5 text-[10px] hover:bg-zinc-50"
+                          >
+                            {copiedCmd === "unix" ? "Copied" : "Copy"}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-[#64748B]">
+                          <strong>LM Studio:</strong> Toggle <em>&quot;Enable CORS&quot;</em> inside Local Server settings, then click <strong>Re-scan</strong> above.
+                        </p>
+                      </div>
+                    )}
+                    <p className="text-[10.5px] text-[#64748B]">
+                      Hard-drive cache scanning (Hugging Face / GGUF folders) requires running SkillProof locally, since browsers cannot read arbitrary folders.
+                    </p>
                   </div>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -640,11 +728,15 @@ export default function HomePage() {
                       onChange={(e) => {
                         const found = readyLocalModels.find((m) => m.id === e.target.value);
                         if (found) {
+                          const viaBridge =
+                            isHostedHttps ||
+                            browserBridgeIds.has(`${found.source}::${found.name.toLowerCase()}`);
                           setSelectedLocalId(found.id);
                           saveLocalSelection({
                             model: found.name,
                             source: found.source,
                             baseUrl: found.base_url || "",
+                            viaBrowserBridge: viaBridge && Boolean(found.base_url),
                           });
                         }
                       }}
@@ -655,6 +747,10 @@ export default function HomePage() {
                           <option key={m.id} value={m.id}>
                             [{m.source}] {m.name}
                             {m.size_gb !== null ? ` (${m.size_gb.toFixed(1)} GB)` : ""}
+                            {isHostedHttps ||
+                            browserBridgeIds.has(`${m.source}::${m.name.toLowerCase()}`)
+                              ? " · Ready (via Browser Bridge)"
+                              : ""}
                             {m.recommended ? " · Recommended" : ""}
                           </option>
                         ))}

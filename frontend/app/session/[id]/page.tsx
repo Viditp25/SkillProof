@@ -8,11 +8,13 @@ import {
   api,
   clearByokConfig,
   getByokConfig,
+  getLocalSelection,
   saveByokConfig,
   type AnswerEvaluationResponse,
   type QuestionPublic,
   type SessionResponse,
 } from "@/lib/api";
+import { callBrowserLocalModel } from "@/lib/localProbe";
 import { CodeViewer } from "@/components/CodeViewer";
 import { EvidenceCard } from "@/components/EvidenceCard";
 import { PrivacyBanner } from "@/components/PrivacyBanner";
@@ -98,6 +100,26 @@ export default function SessionPage() {
     setSubmitting(true);
     setError(null);
     try {
+      let rawModelResponse: string | undefined;
+      if (session?.mode === "local_ollama") {
+        const localSel = getLocalSelection();
+        if (localSel.viaBrowserBridge && localSel.model && localSel.baseUrl) {
+          const prep = await api.prepareAnswerPrompt(sessionId, {
+            question_id: question.id,
+            answer_text: answerText.trim(),
+          });
+          try {
+            rawModelResponse = await callBrowserLocalModel(
+              localSel,
+              prep.messages
+            );
+          } catch {
+            // Leave undefined so backend cleanly falls back without crashing
+            rawModelResponse = undefined;
+          }
+        }
+      }
+
       const evalResp = await api.submitAnswer(
         sessionId,
         {
@@ -105,6 +127,7 @@ export default function SessionPage() {
           answer_text: answerText.trim(),
           selected_lines: selectedLines,
           elapsed_sec: elapsedSec,
+          raw_model_response: rawModelResponse,
         },
         isApiSession
       );

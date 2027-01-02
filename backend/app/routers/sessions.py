@@ -10,6 +10,8 @@ from backend.app.db import get_db
 from backend.app.schemas import (
     AnswerEvaluationResponse,
     CreateSessionRequest,
+    PrepareAnswerPromptRequest,
+    PrepareAnswerPromptResponse,
     QuestionPublic,
     ReportResponse,
     SessionListItem,
@@ -21,6 +23,7 @@ from backend.app.services.session_engine import (
     create_session,
     get_next_question,
     get_session,
+    prepare_answer_prompt,
     submit_answer,
 )
 
@@ -99,6 +102,8 @@ def api_create_session(
             model_override=x_llm_model,
             local_model=x_llm_local_model,
             local_source=x_llm_local_source,
+            client_llm_relay=payload.client_llm_relay,
+            model_name_override=payload.model_name_override,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -145,6 +150,29 @@ def api_next_question(
     return get_next_question(conn, session_id)
 
 
+@router.post("/{session_id}/prepare-answer-prompt", response_model=PrepareAnswerPromptResponse)
+def api_prepare_answer_prompt(
+    session_id: str,
+    payload: PrepareAnswerPromptRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> PrepareAnswerPromptResponse:
+    """Return the exact injection-fenced prompt for browser-bridged local inference."""
+    try:
+        messages, fallback = prepare_answer_prompt(
+            conn=conn,
+            session_id=session_id,
+            question_id=payload.question_id,
+            answer_text=payload.answer_text,
+        )
+        return PrepareAnswerPromptResponse(
+            question_id=payload.question_id,
+            messages=messages,
+            fallback_payload=fallback,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.post("/{session_id}/answer", response_model=AnswerEvaluationResponse)
 def api_submit_answer(
     session_id: str,
@@ -170,6 +198,7 @@ def api_submit_answer(
             model_override=x_llm_model,
             local_model=x_llm_local_model,
             local_source=x_llm_local_source,
+            raw_model_response=payload.raw_model_response,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

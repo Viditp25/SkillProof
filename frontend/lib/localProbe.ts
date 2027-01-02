@@ -178,3 +178,69 @@ export function mergeLocalModels(
   }
   return { models: merged, recommendedId: null };
 }
+
+export async function callBrowserLocalModel(
+  sel: { model: string; source: string; baseUrl: string },
+  messages: { role: string; content: string }[],
+  timeoutMs = 90000
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const cleanBase = (sel.baseUrl || "http://localhost:11434").replace(/\/$/, "");
+    if (sel.source === "ollama") {
+      const payload: Record<string, unknown> = {
+        model: sel.model,
+        messages,
+        stream: false,
+        format: "json",
+        options: { temperature: 0.1 },
+      };
+      if (sel.model.toLowerCase().includes("qwen3")) {
+        payload.think = false;
+      }
+      let res = await fetch(`${cleanBase}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      if (res.status === 400 && "think" in payload) {
+        delete payload.think;
+        res = await fetch(`${cleanBase}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+      }
+      if (!res.ok) {
+        throw new Error(`Local Ollama error (${res.status})`);
+      }
+      const data = await res.json();
+      return String(data?.message?.content ?? "");
+    }
+
+    // OpenAI-compatible local runtime (LM Studio / Jan / llama.cpp / custom)
+    const chatUrl = cleanBase.endsWith("/v1")
+      ? `${cleanBase}/chat/completions`
+      : `${cleanBase}/v1/chat/completions`;
+    const res = await fetch(chatUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: sel.model,
+        messages,
+        temperature: 0.1,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Local server error (${res.status})`);
+    }
+    const data = await res.json();
+    return String(data?.choices?.[0]?.message?.content ?? "");
+  } finally {
+    window.clearTimeout(timer);
+  }
+}

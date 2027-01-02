@@ -230,6 +230,7 @@ export interface LocalSelection {
   model: string;
   source: string;
   baseUrl: string;
+  viaBrowserBridge?: boolean;
 }
 
 const BYOK_KEY_STORAGE = "skillproof_byok_api_key";
@@ -238,6 +239,7 @@ const BYOK_MODEL_STORAGE = "skillproof_byok_model";
 const LOCAL_MODEL_STORAGE = "skillproof_local_model";
 const LOCAL_SOURCE_STORAGE = "skillproof_local_source";
 const LOCAL_BASE_URL_STORAGE = "skillproof_local_base_url";
+const LOCAL_BRIDGE_STORAGE = "skillproof_local_via_bridge";
 
 export function getSelectedLocalModel(): string {
   if (typeof window === "undefined") return "";
@@ -246,12 +248,14 @@ export function getSelectedLocalModel(): string {
 
 export function getLocalSelection(): LocalSelection {
   if (typeof window === "undefined") {
-    return { model: "", source: "ollama", baseUrl: "" };
+    return { model: "", source: "ollama", baseUrl: "", viaBrowserBridge: false };
   }
   return {
     model: window.sessionStorage.getItem(LOCAL_MODEL_STORAGE) || "",
     source: window.sessionStorage.getItem(LOCAL_SOURCE_STORAGE) || "ollama",
     baseUrl: window.sessionStorage.getItem(LOCAL_BASE_URL_STORAGE) || "",
+    viaBrowserBridge:
+      window.sessionStorage.getItem(LOCAL_BRIDGE_STORAGE) === "1",
   };
 }
 
@@ -263,6 +267,8 @@ export function saveLocalSelection(sel: LocalSelection): void {
   else window.sessionStorage.removeItem(LOCAL_SOURCE_STORAGE);
   if (sel.baseUrl) window.sessionStorage.setItem(LOCAL_BASE_URL_STORAGE, sel.baseUrl);
   else window.sessionStorage.removeItem(LOCAL_BASE_URL_STORAGE);
+  if (sel.viaBrowserBridge) window.sessionStorage.setItem(LOCAL_BRIDGE_STORAGE, "1");
+  else window.sessionStorage.removeItem(LOCAL_BRIDGE_STORAGE);
   window.dispatchEvent(
     new CustomEvent("skillproof:local-model-changed", { detail: sel })
   );
@@ -441,6 +447,8 @@ export const api = {
     repo_id: string;
     claimed_skills: string[];
     mode: SessionMode;
+    client_llm_relay?: boolean;
+    model_name_override?: string;
   }) =>
     apiFetch<SessionResponse>("/api/sessions", {
       method: "POST",
@@ -456,6 +464,18 @@ export const api = {
     ),
   getNextQuestion: (sessionId: string) =>
     apiFetch<QuestionPublic | null>(`/api/sessions/${sessionId}/next`),
+  prepareAnswerPrompt: (
+    sessionId: string,
+    payload: { question_id: string; answer_text: string }
+  ) =>
+    apiFetch<{
+      question_id: string;
+      messages: { role: string; content: string }[];
+      fallback_payload: Record<string, unknown>;
+    }>(`/api/sessions/${sessionId}/prepare-answer-prompt`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   submitAnswer: (
     sessionId: string,
     payload: {
@@ -463,6 +483,7 @@ export const api = {
       answer_text: string;
       selected_lines: number[];
       elapsed_sec: number;
+      raw_model_response?: string;
     },
     useByok = false
   ) =>
